@@ -1,189 +1,143 @@
-"""Agri Predictive Analytics | Streamlit dashboard.
-
-Reports are from synthetic data. Live predictions require the original trained
-model and preprocessor artifacts; metrics are never presented as forecasts.
-"""
 from pathlib import Path
 import json
-
 import numpy as np
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 ROOT = Path(__file__).resolve().parent
-REPORTS = ROOT / "reports"
-MODELS = ROOT / "models"
-
-st.set_page_config(page_title="Agri Predictive Analytics", page_icon="🌾", layout="wide")
-st.title("🌾 Agri Predictive Analytics")
-st.caption("Vidarbha crop yield • Six districts • Five crops • Historical evaluation 2015–2024")
-st.info("Educational portfolio project using **synthetic agricultural data**. Not verified real-world farm forecasts.")
+REPORTS = ROOT / 'reports'
+MODELS = ROOT / 'models'
+st.set_page_config(page_title='AgriVision AI', page_icon='🌾', layout='wide')
+st.markdown('''<style>
+.stApp {background:#101b16;color:#e8f5ec;}
+[data-testid="stSidebar"] {background:#14251c;}
+[data-testid="stMetric"] {background:#1c3025;border:1px solid #385744;border-radius:16px;padding:18px;}
+h1,h2,h3 {color:#a7e8bc!important;}
+.block-container {padding-top:2rem;max-width:1450px;}
+.hero {background:linear-gradient(115deg,#214d35,#14251c);border:1px solid #41694d;border-radius:20px;padding:30px;margin-bottom:24px;}
+.hero h1 {margin:0;font-size:2.6rem;}.hero p {color:#c2ddcb;}
+</style>''', unsafe_allow_html=True)
 
 @st.cache_data
-def get_csv(filename):
-    path = REPORTS / filename
-    return pd.read_csv(path) if path.exists() else pd.DataFrame()
-
+def csv(name):
+    return pd.read_csv(REPORTS/name)
 @st.cache_data
-def get_json(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
+def read_json(path):
+    return json.loads(path.read_text(encoding='utf-8'))
 @st.cache_resource
-def get_models():
+def load_models():
     import joblib
-    return (
-        joblib.load(MODELS / "tuned_lightgbm_model.joblib"),
-        joblib.load(MODELS / "preprocessor.joblib"),
-    )
+    return joblib.load(MODELS/'tuned_lightgbm_model.joblib'), joblib.load(MODELS/'preprocessor.joblib')
 
-metrics = get_json(REPORTS / "final_test_metrics.json")
-districts = get_csv("district_test_performance.csv")
-crops = get_csv("crop_test_performance.csv")
-comparison = get_csv("model_comparison.csv")
-cv = get_csv("chronological_cv_summary.csv")
-section = st.sidebar.radio("Navigation", ["Overview", "District insights", "Crop insights", "Model comparison", "Predict yield", "About"])
-st.sidebar.markdown("[Source repository](https://github.com/Yash-0330/AGRI-PREDICTIVE-ANALYTICS)")
-st.sidebar.caption("Train: 2015–2022 | Validation: 2023 | Test: 2024")
+def chart(fig):
+    fig.update_layout(template='plotly_dark',paper_bgcolor='#101b16',plot_bgcolor='#18271f',font_color='#e8f5ec',margin=dict(l=15,r=15,t=55,b=15),legend_title_text='',height=380)
+    st.plotly_chart(fig,use_container_width=True)
 
-if section == "Overview":
-    st.subheader("2024 held-out test performance")
-    if metrics:
-        a, b, c, d = st.columns(4)
-        a.metric("Test records", f"{metrics['Test_Records']:,}")
-        b.metric("MAE (q/ha)", f"{metrics['MAE_q_per_ha']:.3f}")
-        c.metric("RMSE (q/ha)", f"{metrics['RMSE_q_per_ha']:.3f}")
-        d.metric("R²", f"{metrics['R2']:.3f}")
-        x, y = st.columns(2)
-        x.metric("Mean actual yield (q/ha)", f"{metrics['Mean_Actual_Yield']:.2f}")
-        y.metric("Mean predicted yield (q/ha)", f"{metrics['Mean_Predicted_Yield']:.2f}")
+def bars(df,key,cols,title):
+    chart(px.bar(df,x=key,y=cols,barmode='group',title=title,color_discrete_sequence=['#4cc38a','#d6b46a'],labels={'value':'q/ha','variable':'Metric'}))
+
+def download(df,name):
+    st.download_button('Download CSV',df.to_csv(index=False),name,'text/csv')
+
+try:
+    m=read_json(REPORTS/'final_test_metrics.json')
+    districts=csv('district_test_performance.csv')
+    crops=csv('crop_test_performance.csv')
+    models=csv('model_comparison.csv')
+except (OSError,ValueError) as e:
+    st.error(f'Cannot load project reports: {e}')
+    st.stop()
+
+st.sidebar.title('🌾 AgriVision AI')
+st.sidebar.caption('AGRICULTURAL INTELLIGENCE')
+page=st.sidebar.radio('Workspace',['Overview','District intelligence','Crop intelligence','Model laboratory','Yield prediction','Explainability','About'])
+st.sidebar.divider()
+st.sidebar.caption('Training 2015–2022 · Validation 2023 · Test 2024')
+st.sidebar.markdown('[GitHub · Yash Rakhunde](https://github.com/Yash-0330/AGRI-PREDICTIVE-ANALYTICS)')
+st.markdown('<div class="hero"><h1>AgriVision AI</h1><p>District-level crop yield intelligence · Vidarbha, Maharashtra</p></div>',unsafe_allow_html=True)
+st.caption('Educational demonstration • Synthetic agricultural data • Not a verified farm forecast')
+
+if page=='Overview':
+    st.subheader('2024 held-out test performance')
+    a,b,c,d=st.columns(4)
+    a.metric('Test records',f"{m['Test_Records']:,}")
+    b.metric('R² score',f"{m['R2']:.3f}")
+    c.metric('Mean predicted yield',f"{m['Mean_Predicted_Yield']:.2f} q/ha")
+    d.metric('MAE',f"{m['MAE_q_per_ha']:.3f} q/ha")
+    a,b=st.columns(2)
+    with a: bars(crops,'crop',['Mean_Actual_Yield','Mean_Predicted_Yield'],'Crop yield comparison')
+    with b: bars(districts,'district',['MAE','RMSE'],'District prediction error')
+    st.subheader('Evaluation insights')
+    st.write(f"The lowest district MAE is in {districts.loc[districts.MAE.idxmin(),'district']}. The highest mean actual crop yield is {crops.loc[crops.Mean_Actual_Yield.idxmax(),'crop']}. These are descriptive results from synthetic test data.")
+elif page in ['District intelligence','Crop intelligence']:
+    key='district' if page.startswith('District') else 'crop'
+    df=districts if key=='district' else crops
+    selected=st.multiselect(f'Filter {key}s',df[key].tolist(),default=df[key].tolist())
+    df=df[df[key].isin(selected)]
+    if df.empty: st.info('Select at least one category.')
     else:
-        st.warning("Final test metrics report is missing.")
-    if not crops.empty:
-        st.subheader("Actual vs predicted yield by crop")
-        st.bar_chart(crops.set_index("crop")[["Mean_Actual_Yield", "Mean_Predicted_Yield"]])
-    if not districts.empty:
-        st.subheader("District prediction error (MAE, q/ha)")
-        st.bar_chart(districts.set_index("district")["MAE"])
-
-elif section in ("District insights", "Crop insights"):
-    is_district = section == "District insights"
-    df = districts if is_district else crops
-    key = "district" if is_district else "crop"
-    st.subheader(f"{section} — 2024 test set")
-    if df.empty:
-        st.warning("Required evaluation CSV was not found.")
-    else:
-        values = df[key].dropna().tolist()
-        selected = st.multiselect(f"Select {key}s", values, default=values)
-        shown = df[df[key].isin(selected)]
-        if shown.empty:
-            st.info("Select at least one value.")
-        else:
-            st.bar_chart(shown.set_index(key)[["Mean_Actual_Yield", "Mean_Predicted_Yield"]])
-            st.bar_chart(shown.set_index(key)["MAE"])
-            st.dataframe(shown, hide_index=True, use_container_width=True)
-            st.download_button("Download selected results", shown.to_csv(index=False), f"{key}_summary.csv", "text/csv")
-
-elif section == "Model comparison":
-    st.subheader("2023 validation: model benchmark")
-    if comparison.empty:
-        st.warning("Model comparison CSV was not found.")
-    else:
-        st.bar_chart(comparison.set_index("Model")[["MAE", "RMSE"]])
-        st.dataframe(comparison.sort_values("MAE"), hide_index=True, use_container_width=True)
-    st.subheader("Chronological cross-validation")
-    if not cv.empty:
-        st.dataframe(cv.sort_values("Mean_MAE"), hide_index=True, use_container_width=True)
-    selection = get_json(MODELS / "tuned_lightgbm_selection.json")
-    if selection:
-        st.caption(f"Selected: {selection.get('selected_configuration')} — {selection.get('selection_method')}")
-
-elif section == "Predict yield":
-    st.subheader("Predict crop yield (optional trained model)")
-    required = [MODELS / "tuned_lightgbm_model.joblib", MODELS / "preprocessor.joblib"]
+        a,b,c=st.columns(3)
+        a.metric('Test records',f'{int(df.Records.sum()):,}')
+        b.metric('Weighted MAE',f'{np.average(df.MAE,weights=df.Records):.3f} q/ha')
+        c.metric('Weighted mean yield',f'{np.average(df.Mean_Actual_Yield,weights=df.Records):.2f} q/ha')
+        bars(df,key,['Mean_Actual_Yield','Mean_Predicted_Yield'],'Actual vs predicted yield')
+        bars(df,key,['MAE','RMSE'],'Prediction error')
+        st.dataframe(df,hide_index=True,use_container_width=True)
+        download(df,f'{key}_report.csv')
+elif page=='Model laboratory':
+    st.subheader('2023 validation benchmark')
+    st.success(f"Best validation model: {models.loc[models.MAE.idxmin(),'Model']}")
+    bars(models,'Model',['MAE','RMSE'],'Regression error comparison')
+    chart(px.bar(models,x='Model',y='R2',title='R² comparison',color_discrete_sequence=['#4cc38a']))
+    st.dataframe(models,hide_index=True,use_container_width=True)
+    if (REPORTS/'chronological_cv_summary.csv').exists():
+        st.subheader('Chronological cross-validation')
+        st.dataframe(csv('chronological_cv_summary.csv'),hide_index=True,use_container_width=True)
+elif page=='Yield prediction':
+    st.subheader('Model inference workspace')
+    required=[MODELS/'tuned_lightgbm_model.joblib',MODELS/'preprocessor.joblib']
     if not all(p.exists() for p in required):
-        st.warning("Prediction is disabled until both `models/tuned_lightgbm_model.joblib` and `models/preprocessor.joblib` are deployed. The evaluation dashboard works without them.")
-        st.code("python src/preprocessing_pipeline.py\npython src/chronological_cv_tuning.py", language="bash")
+        st.warning('Live inference is unavailable. Add both original trained model and fitted preprocessor files to models/.')
+        st.code('\n'.join(str(p.relative_to(ROOT)) for p in required))
     else:
         try:
-            model, preprocessor = get_models()
-            with st.form("predict_form"):
-                c1, c2, c3 = st.columns(3)
-                with c1:
-                    district = st.selectbox("District", ["Akola", "Amravati", "Chandrapur", "Nagpur", "Wardha", "Yavatmal"])
-                    taluka = st.text_input("Taluka (from training dataset)")
-                    crop = st.selectbox("Crop", ["Cotton", "Gram", "Soybean", "Tur", "Wheat"])
-                    season = st.selectbox("Season", ["Kharif", "Rabi"])
-                    year = st.number_input("Year", min_value=2015, max_value=2035, value=2024)
-                    area = st.number_input("Area (hectares)", min_value=0.01, value=2.0)
-                with c2:
-                    lpa = st.number_input("Long-period rainfall average (mm)", min_value=1.0, value=900.0)
-                    rain = st.number_input("Rainfall up to forecast cutoff (mm)", min_value=0.0, value=600.0)
-                    dry = st.number_input("Maximum dry spell (days)", min_value=0, value=10)
-                    heavy = st.number_input("Heavy rain days", min_value=0, value=4)
-                    nitrogen = st.number_input("Soil nitrogen", min_value=0.0, value=250.0)
-                    phosphorus = st.number_input("Soil phosphorus", min_value=0.0, value=35.0)
-                    potassium = st.number_input("Soil potassium", min_value=0.0, value=190.0)
-                with c3:
-                    carbon = st.number_input("Soil organic carbon", min_value=0.0, value=0.6)
-                    ph = st.number_input("Soil pH", min_value=0.0, max_value=14.0, value=6.5)
-                    msp = st.number_input("MSP (INR/quintal)", min_value=0.0, value=4500.0)
-                    prev_yield = st.number_input("Previous-year district-crop yield (q/ha)", min_value=0.0, value=13.0)
-                    rolling = st.number_input("Historical 3-year rolling yield (q/ha)", min_value=0.0, value=13.0)
-                    prev_rain = st.number_input("Previous-year district rainfall (mm)", min_value=0.0, value=600.0)
-                submitted = st.form_submit_button("Predict", type="primary")
-            if submitted:
-                if not taluka.strip():
-                    st.error("Enter a taluka represented in the original training dataset.")
-                else:
-                    # Match src/feature_engineering.py formulas exactly.
-                    features = {
-                        "year":year,"area_hectares":area,"lpa_rainfall_mm":lpa,
-                        "cum_rainfall_cutoff_mm":rain,"dry_spell_max_days":dry,
-                        "heavy_rain_days":heavy,"soil_nitrogen":nitrogen,
-                        "soil_phosphorus":phosphorus,"soil_potassium":potassium,
-                        "soil_organic_carbon":carbon,"soil_ph":ph,"msp_quintal":msp,
-                        "rainfall_was_missing":0,"rainfall_adequacy_ratio":rain/lpa,
-                        "rainfall_difference_mm":rain-lpa,
-                        "rainfall_per_dry_spell_day":rain/(dry+1),
-                        "weather_stress_index":dry*0.6+heavy*0.4,
-                        "total_npk":nitrogen+phosphorus+potassium,
-                        "nitrogen_phosphorus_ratio":nitrogen/(phosphorus+1),
-                        "potassium_nitrogen_ratio":potassium/(nitrogen+1),
-                        "soil_ph_distance_from_6_5":abs(ph-6.5),
-                        "log_area_hectares":np.log1p(area),
-                        "years_since_2015":year-2015,
-                        "previous_year_yield_q_per_ha":prev_yield,
-                        "rolling_3_year_yield_q_per_ha":rolling,
-                        "previous_year_rainfall_mm":prev_rain,
-                        "district":district,"taluka":taluka.strip(),
-                        "crop":crop,"season":season
-                    }
-                    try:
-                        names = list(preprocessor.feature_names_in_)
-                        missing = sorted(set(names)-set(features))
-                        if missing:
-                            st.error(f"Model expects unavailable inputs: {missing}")
-                        else:
-                            input_df = pd.DataFrame([features])[names]
-                            prediction = max(0, float(model.predict(preprocessor.transform(input_df))[0]))
-                            st.metric("Estimated yield", f"{prediction:.2f} q/ha")
-                            st.caption("Demo estimate on synthetic-data distribution, not a validated crop forecast.")
-                            if year > 2024:
-                                st.warning("Future years are outside the 2015–2024 evaluation range.")
-                    except Exception as exc:
-                        st.error(f"Prediction could not be computed: {exc}")
-        except Exception as exc:
-            st.error(f"Trained model files could not be loaded: {exc}")
-
+            model,pre=load_models()
+            names=list(pre.feature_names_in_)
+            st.write('Upload a CSV containing the engineered features from your preprocessing pipeline. Only trusted local model artifacts are loaded.')
+            st.download_button('Download input template',pd.DataFrame(columns=names).to_csv(index=False),'prediction_template.csv','text/csv')
+            uploaded=st.file_uploader('Engineered feature CSV',type='csv')
+            if uploaded is not None:
+                df=pd.read_csv(uploaded)
+                missing=set(names)-set(df.columns)
+                if missing: st.error('Missing features: '+', '.join(sorted(missing)))
+                elif df.empty: st.warning('CSV has no records.')
+                elif st.button('Run model prediction',type='primary'):
+                    result=df.copy()
+                    result['predicted_yield_q_per_ha']=np.maximum(model.predict(pre.transform(df[names])),0)
+                    st.dataframe(result,hide_index=True,use_container_width=True)
+                    download(result,'yield_predictions.csv')
+        except Exception as e: st.error(f'Inference failed: {e}')
+    st.caption('Model predictions are educational estimates, not verified agricultural forecasts.')
+elif page=='Explainability':
+    st.subheader('Model explainability and diagnostics')
+    for folder in ['shap_analysis','final_evaluation_plots']:
+        files=sorted((REPORTS/folder).glob('*.png'))
+        if files:
+            st.markdown('### '+folder.replace('_',' ').title())
+            for i in range(0,len(files),2):
+                for col,path in zip(st.columns(2),files[i:i+2]):
+                    col.image(str(path),caption=path.stem.replace('_',' ').title(),use_container_width=True)
+        else: st.info(f'No saved images in {folder}.')
 else:
-    st.subheader("Project methodology")
-    st.markdown("""
-    - **Study area:** Akola, Amravati, Chandrapur, Nagpur, Wardha, Yavatmal.
-    - **Crops:** Cotton, Gram, Soybean, Tur and Wheat.
-    - **Training period:** 2015–2022; **validation:** 2023; **held-out test:** 2024.
-    - **Approaches:** Baseline, Ridge, Random Forest and LightGBM; chronological CV.
-    - **Target:** Crop yield in quintals per hectare.
-    - **Important:** Dataset is synthetic and not a substitute for field-validated agricultural data.
-    """)
-    st.markdown("[Read the full project README](https://github.com/Yash-0330/AGRI-PREDICTIVE-ANALYTICS)")
+    st.subheader('Project methodology')
+    st.markdown('''**Developer:** Yash Rakhunde  
+**Study area:** Six Vidarbha districts, five crops  
+**Dataset:** Approximately 350,000 synthetic records (2015–2024)  
+**Models:** Baseline, Ridge, Random Forest, LightGBM  
+**Method:** Chronological validation, feature engineering, SHAP explainability  
+**Target:** Crop yield in quintals per hectare''')
+    st.warning('Synthetic data does not establish real-world predictive accuracy.')
+st.divider()
+st.caption('AgriVision AI · Developed by Yash Rakhunde · Portfolio demonstration')
